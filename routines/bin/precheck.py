@@ -290,10 +290,13 @@ def slack_thread_signal(token: str, channel: str, message_ts: str, oldest: str) 
         "conversations.replies",
         {"channel": channel, "ts": message_ts, "oldest": oldest, "limit": 200},
     )
+    # 봇 답글은 resolve가 해소 근거에서 빼는 루틴 자신의 답글이다. 세면 미해소
+    # 답글 직후 tick이 할 일 없는 RUN을 한 번 더 낸다.
     replies = [
         str(message["ts"])
         for message in payload.get("messages", [])
         if isinstance(message, dict) and message.get("ts") and str(message["ts"]) != str(message_ts)
+        and not message.get("bot_id")
     ]
     return max(replies, key=float) if replies else "no-new"
 
