@@ -20,7 +20,9 @@ Q="$ROOT/fetch-queue"
 
 targets="$*"
 if [ -s "$Q" ]; then
-  targets="$targets $(tr '\n' ' ' < "$Q")"
+  # 큐는 세션이 레포 이름을 한 줄씩 그대로 적는다. 공백을 %20으로 바꾸지 않으면
+  # `<공백 있는 레포>`가 `Back`·`Office`로 쪼개져 둘 다 missing이 된다.
+  targets="$targets $(sed 's/ /%20/g' < "$Q" | tr '\n' ' ')"
   : > "$Q"
 fi
 
