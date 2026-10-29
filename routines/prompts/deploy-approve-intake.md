@@ -7,7 +7,7 @@
 
 **봇 토큰과 반응 헬퍼는 이 워크스페이스 안에 있다** — 토큰은 `state/.deploy-approval-bot-token`(600), 헬퍼는 ✅ `bin/deploy-approval-react.sh`·답글 `bin/deploy-approval-reply.sh`다. `ROUTINE-CONFIG.md`의 `deploy_bot_token_path`·`deploy_bot_react_helper`는 현행 루틴용 경로이므로 쓰지 않는다. 토큰은 `test -s state/.deploy-approval-bot-token`으로만 확인하고 `cat`하지 않으며 값을 출력·기록하지 않는다. ✅는 `sh bin/deploy-approval-react.sh <채널> <messageTs>`로만 단다 — 헬퍼가 상태 루트에서 토큰을 읽으므로 토큰 경로를 인자로 넘기지 않는다.
 
-ADO 호출은 모두 `bash bin/az deploy-approve-intake ...`로 한다. 레포 접근은 `git --no-optional-locks -C ~/work/<repository>` 읽기 명령으로 제한하고 fetch·clone·working tree 접근을 하지 않는다. **쓰기 직전의 lock check는 세 형태다.**
+ADO 호출은 모두 `bash bin/az deploy-approve-intake ...`로 한다. 레포 접근은 `git --no-optional-locks -C ~/work/<repository>` 읽기 명령으로 제한하고 §2의 판정 전 fetch 외에는 fetch·clone·working tree 접근을 하지 않는다. **쓰기 직전의 lock check는 세 형태다.**
 셸 명령인 쓰기(`bin/az`의 POST·PATCH·`set-vote`, 원장·worklist append, `bin/deploy-approval-react.sh`, `bin/deploy-approval-reply.sh`, `mark.py`)는 `bash bin/guarded.sh deploy-approve-intake "$TOKEN" run <명령…>` 또는 `bash bin/guarded.sh deploy-approve-intake "$TOKEN" append <파일> '<한 줄>'`로 실행한다 — 스크립트가 check를 먼저 하고 실패하면 명령을 실행하지 않고 exit 3으로 끝나며, 그때는 소유권을 잃은 것이니 그 자리에서 종료하고 상태 기록·commit·release를 시도하지 않는다.
 매번 전체를 다시 쓰는 `state/` 파일은 `bash bin/guarded.sh deploy-approve-intake "$TOKEN" write <파일> <<'__BODY__'`에 이어 JSON 한 벌과 `__BODY__`를 넘기는 한 호출로 쓴다 — check가 그 안에 들어 있으므로 직전 check를 따로 하지 않고, 그 파일을 이 호출 바깥에서 리다이렉션이나 파일 도구로 먼저 열지도 않는다.
 그 외 셸 명령이 아닌 쓰기 — MCP 도구(Slack·Jira·Confluence) 호출과 파일 도구의 부분 수정 — 는 직전에 `bash bin/lock.sh check deploy-approve-intake "$TOKEN"`을 따로 한다.
