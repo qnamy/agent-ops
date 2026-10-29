@@ -110,7 +110,7 @@ Slack 읽기는 ROUTINE-CONFIG의 `#deploy-approval` 채널에서 `oldest`를 �
 
 봇 ✅ 성공 직후 연결된 모든 Jira 티켓의 상태와 가능한 전이를 조회한다. 상태명과 전이명은 공백을 제거해 목표 상태 `배포승인`과 비교한다. 이미 목표 상태 또는 그 이후·완료이면 멱등 성공이다. 목표 상태로 가는 전이가 있으면 lock check 뒤 전이한다. 전이가 없거나 일부 티켓 전이에 실패하면 우회하지 않고 `jira-transition`으로 보류한다. 라이브에서 lock check 뒤 사유와 멱등 마커를 스레드에 남기고, 답글 실패와 무관하게 hold 스키마 전체를 가진 worklist `add`를 append한다. 모든 연결 티켓이 목표 상태에 도달하면 댓글 없이 성공으로 끝낸다.
 
-PR별·PR 간 판정 중 하나라도 `commitPresent:false`가 나오면 뒤처진 commit으로 판정하지 않는다. 라이브에서 lock check 뒤 `state/fetch-queue`에 부재한 각 레포 이름을 한 줄씩 append하고, 다른 PR이 통과했거나 보류여도 해당 메시지는 미처리로 남겨 ✅를 달지 않은 뒤 다음 메시지를 계속 처리한다. fetch·clone은 하지 않는다.
+PR별·PR 간 판정 중 하나라도 `commitPresent:false`가 나오면 뒤처진 commit으로 판정하지 않는다. 라이브에서 lock check 뒤 `state/fetch-queue`에 부재한 각 레포 이름을 한 줄씩 append하고, 다른 PR이 통과했거나 보류여도 해당 메시지는 미처리로 남겨 ✅를 달지 않은 뒤 다음 메시지를 계속 처리한다. 판정 전 fetch를 이미 했으므로 다시 fetch하지 않고 clone도 하지 않는다 — clone이 없는 레포는 다음 precheck가 큐를 보고 clone한다.
 
 **메시지를 미처리로 남길 때는 이유가 무엇이든 스레드에 안내 답글을 단다.** 답글이 없으면 요청자는 처리가 멈춘 것을 알 수 없다. 사유 코드는 `commit-missing`(`commitPresent:false`)·`jira-lookup-failed`·`ado-lookup-failed`·`local-read-failed`·`react-failed`(봇 ✅ 실패)·`state-write-failed`(worklist 기록 실패)·`reply-failed`(보류 답글 실패) 중 하나이고, 어디에도 맞지 않으면 `other`다. 같은 사유로는 한 번만 단다 — 답글 전에 `slack_read_thread`로 그 스레드를 읽어 작성자가 ROUTINE-CONFIG의 봇 사용자이고 `미처리:<같은 사유 코드>`와 멱등 마커가 함께 든 답글이 이미 있으면 달지 않고(사람이 같은 문구를 인용한 답글은 세지 않는다), 사유 코드가 다르면 새로 단다. 라이브에서 lock check 뒤 `bin/deploy-approval-reply.sh`로 단다. 본문 첫 줄은 `배포 승인을 자동 처리하지 못했습니다 (미처리:<사유 코드>). 다음 회차에 다시 시도합니다.`, 둘째 줄은 구체 사유(레포·PR·commit·실패한 도구와 오류 요지, 크리덴셜 제외), 마지막 줄은 멱등 마커다. 답글 실패는 보고에만 남기고 그 메시지의 미처리 판정과 상태 기록은 바꾸지 않는다. dry-run에서는 게시 예정만 보고한다.
 
