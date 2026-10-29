@@ -117,7 +117,7 @@ raw 수집이 0건이 아니고 모든 대상이 성공했으며 라이브일 �
 
 정상 경로에서는 `python3 bin/round.py finish deploy-approve-intake "$TOKEN" [--commit]`를 **한 번** 실행한다. 스크립트가 lock check → 게이트 commit → 락 해제를 한 번에 처리한다. `--commit`은 모든 대상과 상태 기록이 성공했고 라이브일 때만 붙인다. dry-run, raw 0건 가드, 미처리 대상, 또는 상태 기록 실패에서는 commit하지 않는다. `error`가 `lock-lost`면 소유권을 잃은 것이라 아무것도 하지 않았다는 뜻이다. `lock.sh release`·`precheck.py commit`을 따로 부르지 않는다.
 
-한국어 보고에는 조회 창·96시간 캡·페이지 수·raw 0건 여부, `begin`이 `worklistSkipped`를 돌려줬으면 건너뛴 깨진 줄 수, 감지·제외·미처리 메시지와 사유, 본인 요청 처리 여부, 메시지별 수집 PR 수·PR 간 상충 판정 결과(대상 아님/통과/보류 사유), PR 특정·기존 리뷰 스킵·새 커밋 검토·보류 유형, 봇 ✅·Jira 전이·worklist·fetch queue·mark·commit 여부와 dry-run 수행 예정 목록을 남긴다. 크리덴셜은 보고하지 않는다.
+한국어 보고에는 조회 창·96시간 캡·페이지 수·raw 0건 여부, `begin`이 `worklistSkipped`를 돌려줬으면 건너뛴 깨진 줄 수, 감지·제외·미처리 메시지와 사유(미처리 안내 답글의 게시·같은 사유로 생략·실패 여부 포함), 본인 요청 처리 여부, 메시지별 수집 PR 수·PR 간 상충 판정 결과(대상 아님/통과/보류 사유), PR 특정·기존 리뷰 스킵·새 커밋 검토·보류 유형, 봇 ✅·Jira 전이·worklist·fetch queue·mark·commit 여부와 dry-run 수행 예정 목록을 남긴다. 크리덴셜은 보고하지 않는다.
 
 ## 보류 등록의 고정 규칙
 
