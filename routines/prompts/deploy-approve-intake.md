@@ -89,6 +89,13 @@ Slack 읽기는 ROUTINE-CONFIG의 `#deploy-approval` 채널에서 `oldest`를 �
 
 **코드 판정은 이 세션이 git 읽기로 한다.** `~/work/harnie/skills/deploy-approval/SKILL.md`를 판정 시점에 읽고 그 기준으로 **차단(issue 수준) 문제만** 찾는다 — 기준 본문을 복사하지 않고, `nit:`·스타일은 내지 않으며, 확신이 낮은 것은 `findings`가 아니라 `summary`에 적는다.
 
+**판정 전에 그 PR의 레포를 이 회차에서 받는다.** precheck는 이 루틴이 어떤 레포를 판정할지 모르므로 미리 받지 못한다. 리뷰 뒤에 올라온 커밋이 첫 회차에 없어 한 회차씩 밀리던 것을 이 단계가 막는다. 수집한 PR을 확정한 직후 레포마다 아래 명령을 실행한다. 같은 회차에서 같은 레포는 1번을 한 번, 같은 PR은 2번을 한 번만 한다. `<URL>`은 `<adoOrg><project>/_git/<repository>`이며 공백은 `%20`으로 바꾼다.
+
+1. `git -C ~/work/<repository> fetch --quiet origin`
+2. `git -C ~/work/<repository> fetch --quiet <URL> +refs/pull/<id>/source:refs/remotes/origin/pull/<id>/source`. 실패하면(완료된 PR은 ADO가 pull ref를 지운다) `git -C ~/work/<repository> fetch --quiet <URL> '+refs/heads/*:refs/remotes/canonical/*'`
+
+각 명령은 `git -C`로 시작하는 단독 명령으로만 실행한다. `--no-optional-locks`를 앞에 붙이거나 `sh`·`bash` 스크립트·`guarded.sh`로 감싸거나 `cd`·파이프·`&&`로 묶으면 샌드박스 안에서 돌아 `.git`에 쓰지 못한다(2026-10-29 실측: 직접 실행한 `git -C … fetch`는 성공, `sh bin/fetch-repos.sh`는 `fetch-failed`). 로컬 clone이 없는 레포는 fetch하지 않는다. fetch 실패만으로 미처리로 보지 않고, 이어지는 commit 확인 결과로 판단한다. dry-run에서도 같게 받는다.
+
 판정에 필요한 commit이 로컬에 있는지 `git --no-optional-locks -C ~/work/<repository> cat-file -e <commit>`으로 먼저 본다. 없을 때 PR이 `status:"completed"`이고 `completionOptions.mergeStrategy`가 `squash`이면 squash 커밋으로 판정한다. fork PR이 squash 병합되면 ADO가 `refs/pull/<id>/source`를 지워 source commit을 다시 가져올 수 없고, 그 변경은 target 브랜치의 `lastMergeCommit.commitId` 하나에 모두 들어 있다. 그 commit이 로컬에 있으면 범위를 `<lastMergeCommit>^1 <lastMergeCommit>`로 두고 PR 간 상충 판정의 `grep`·`show` 기준 commit도 `<lastMergeCommit>`으로 쓴다. 이 경로에서는 `reviewedAt` 이후 새 커밋만 따로 떼어 낼 수 없으므로 범위는 언제나 PR 전체이고, 보고에 squash 커밋으로 판정했다고 적는다. 그 외 경우나 squash 커밋도 로컬에 없으면 코드를 보지 않고 `commitPresent:false`로 취급해 아래 fetch-queue 규칙으로 간다. 읽기는 `git --no-optional-locks -C ~/work/<repository> diff --numstat <범위>`로 규모를 보고 `diff <범위> -- <경로>`·`show`로 필요한 구간만 읽는다 — 범위는 `reviewedAt` 이후 새 커밋이 있으면 그 새 커밋 변경만, 없으면 PR 소속 커밋 변경 전체다. fetch·clone·working tree 접근과 레포 쓰기는 금지한다.
 
 **PR별 판정은 PR 단위로 공유한다.** 서로 다른 메시지가 같은 PR을 요청하면 PR별 판정은 한 번만 하고 그 결과를 공유한다. PR 간 상충 판정은 각 메시지의 PR 집합·배포 순서로 따로 하며, 봇 ✅·Jira 전이·worklist 기록도 메시지마다 한다.
