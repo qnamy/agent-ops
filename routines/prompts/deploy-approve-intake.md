@@ -77,7 +77,7 @@ oldest = max(oldest, runStartedEpoch - 345600)
 
 Slack 읽기는 ROUTINE-CONFIG의 `#deploy-approval` 채널에서 `oldest`를 기준으로 페이지네이션한다. 최신 30개로 자르지 말고, 창 안의 모든 페이지를 읽을 때까지 계속한다. **`context`의 `slackFloor`가 있으면 그 ts 이하의 메시지는 대상에서 제외한다** — 그 경계 아래는 게이트가 처리 완료로 기록한 구간이다. raw 수집이 0건이면 0건 가드로 `lastRunTs`를 전진시키지 않고 보고한다. raw 메시지는 있었지만 필터 후 대상이 0건인 것은 정상 성공이다. 메시지 TS가 창 안이고, 대상 멘션 하나 이상, Jira 티켓 링크 하나 이상, 배포 승인 취지, 봇 이외 작성자를 모두 만족한 메시지만 대상으로 삼는다. 각 메시지에서 모든 Jira KEY와 직접 PR URL이 있으면 그 URL을 보관한다.
 
-활성 보류 집합은 `begin` JSON의 `worklist`다 — 폴드를 다시 하지 않는다. 봇이 이미 ✅를 달았거나 활성 worklist에 같은 `"<channel>/<messageTs>"` key가 있거나 멱등 마커 보류 답글이 있으면 신규 수집 경로에서 제외한다.
+활성 보류 집합은 `begin` JSON의 `worklist`다 — 폴드를 다시 하지 않는다. 봇이 이미 ✅를 달았거나 활성 worklist에 같은 `"<channel>/<messageTs>"` key가 있거나 멱등 마커 보류 답글이 있으면 신규 수집 경로에서 제외한다. 본문에 `미처리:`가 든 아래 미처리 안내 답글은 보류 답글이 아니므로 제외 근거로 쓰지 않는다 — 제외하면 그 메시지는 다시 시도되지 않는다.
 
 각 대상 메시지를 순차 처리한다 — PR 수집·판정·후속 효과를 그 메시지 안에서 끝내고 다음 메시지로 넘어간다. **직접 PR URL 전부와 모든 Jira KEY의 링크된 PR을 합친다.** 직접 URL이 있어도 각 KEY마다 `getJiraIssueRemoteIssueLinks({cloudId, issueIdOrKey})`, 이어 `getJiraIssue({cloudId, issueIdOrKey, fields:["summary","description","project","status","customfield_10000"]})`의 본문·개발 패널을 조회한다. 각 PR은 `bash bin/az deploy-approve-intake repos pr show`로 확정하고 `abandoned`는 제외하며, 같은 프로젝트·레포·PR id는 한 번만 센다. **합쳐 0건일 때만** `comment`를 넣어 Jira를 다시 조회하고, 그래도 0건일 때만 프로젝트·레포를 좁혀 `bash bin/az deploy-approve-intake repos pr list --project <project> [--repository <repo>] --status all --top 50`으로 후보를 찾는다. 이 경로의 PR도 같은 방식으로 확정·제외·중복 제거한다. PR을 1개 이상 확보했는데 Jira 조회 중 하나라도 도구 부재·오류로 실패하면 불완전한 집합으로 판정·✅하지 않고 메시지를 미처리로 남긴다. 보류 기록·답글 없이 다음 회차에 재시도하며, 대상 하나라도 미처리면 mark·commit을 전진시키지 않는다. `comment`는 처음부터 넣지 않으며 모든 ADO 조회는 필요한 필드만 query한다. 조직 전체 목록이나 대형 JSON 덤프를 하지 않는다.
 
