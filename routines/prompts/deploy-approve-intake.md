@@ -85,7 +85,7 @@ Slack 읽기는 ROUTINE-CONFIG의 `#deploy-approval` 채널에서 `oldest`를 �
 
 수집 PR이 0건이면 `pr-not-found` 보류다. Jira 조회 도구 부재로 특정하지 못한 경우도 미처리로 끝내지 않고 보류하며 `holdReason`에 도구 부재를 적는다. 라이브에서 lock check 뒤 스레드에 티켓을 명시한 `자동으로 특정하지 못했습니다. 수동 확인 부탁드립니다.` 답글과 ROUTINE-CONFIG의 멱등 마커를 남긴다. 답글 실패와 무관하게 lock check 뒤 worklist에 `op:"add"` 한 줄을 append한다. 모든 hold 이벤트는 `ts`, `op`, `key`, `by:"deploy-approve-intake"`와 기존 hold 스키마 전체(`messageTs`, `channel`, `ticketKeys`, `project`, `repository`, `prId`, `holdType`, `holdReason`, `heldAt`, `lastCheckedTs`)에 `prs` 배열을 더한다. 각 원소는 `project`·`repository`·`prId`를 가지며 수집 PR 전부를 담는다. 기존 단수 필드는 PR 1개면 그 PR, 여러 개면 보류 사유가 된 첫 PR(상충이면 쌍의 첫 PR, `jira-transition`이면 `prs`의 첫 PR)을 넣는다. `pr-not-found`는 단수 필드를 비우고 `prs:[]`로 둔다. `prs` 없는 기존 활성 hold도 그대로 읽는다. 같은 key의 활성 항목은 중복 등록하지 않는다.
 
-`summary`를 재사용하지 못했으면 같은 출력의 `reviewed`·`findings`를 쓴다. `reviewed`가 있으면 해당 PR의 미해결 `issue:` 스레드를 `bash bin/az deploy-approve-intake devops invoke`로 확인하고, 남아 있으면 `review-issue`로 보류한다. 모두 해소됐으면 `pullRequestCommits`에서 `reviewedAt` 이후 새 커밋을 확인한다. 새 커밋이 없으면 기존 리뷰 기반 통과다. 새 커밋이 있으면 그 새 커밋 변경만, `reviewed`가 없으면 PR 소속 커밋 변경 전체를 아래 방식으로 판정한다.
+`summary`를 재사용하지 못했으면 같은 출력의 `reviewed`·`findings`를 쓴다. `reviewed`가 있으면 해당 PR의 미해결 `issue:` 스레드를 `bash bin/az deploy-approve-intake devops invoke`로 확인하고, 남아 있으면 지적이 남은 PR로 둔다. 모두 해소됐으면 `pullRequestCommits`에서 `reviewedAt` 이후 새 커밋을 확인한다. 새 커밋이 없으면 기존 리뷰 기반 통과다. 새 커밋이 있으면 그 새 커밋 변경만, `reviewed`가 없으면 PR 소속 커밋 변경 전체를 아래 방식으로 판정한다.
 
 **코드 판정은 이 세션이 git 읽기로 한다.** `~/work/harnie/skills/deploy-approval/SKILL.md`를 판정 시점에 읽고 그 기준으로 **차단(issue 수준) 문제만** 찾는다 — 기준 본문을 복사하지 않고, `nit:`·스타일은 내지 않으며, 확신이 낮은 것은 `findings`가 아니라 `summary`에 적는다.
 
