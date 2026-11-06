@@ -29,10 +29,13 @@ Slack 접근은 Slack MCP 서버의 아래 도구만 쓰며 **도구 이름과 �
 
 - 채널 읽기 `slack_read_channel({channel_id, oldest, latest, limit, response_format:"detailed"})`
 - 스레드 읽기 `slack_read_thread({channel_id, message_ts, oldest, limit, response_format:"detailed"})`
+- 기존 DM 채널 찾기 `slack_list_user_conversations({types:"im", user_id, limit:100, cursor})` — `user_id`는 ROUTINE-CONFIG의 사용자 Slack ID다. `channels[].user`가 그 ID와 같은 항목의 `id`를 사용한다. 없으면 `response_metadata.next_cursor`로 다음 페이지를 확인하고, 끝까지 없으면 채널 확인 실패로 종료한다. 채널 생성이나 메시지 발송으로 조회를 대신하지 않는다.
 - 반응 확인 — 전용 도구가 없다. 위 두 읽기의 `response_format:"detailed"` 응답에 반응이 실리므로 그것으로 센다.
 - 답글·DM `slack_send_message({channel_id, thread_ts, message})`
 
 **인자 이름은 `channel_id`와 `message_ts`다.** `channel`·`ts`·`thread_id`로 부르면 필수 인자 누락으로 거부되고, 첫 Slack 수집 실패는 회차 중단 사유라 그 회차가 통째로 버려진다. 본문 필드는 `text`가 아니라 `message`다.
+
+**DM 발송과 읽기의 ID 계약은 다르다.** `slack_send_message`의 `channel_id`에는 사용자 ID(`U…`)를 사용할 수 있지만, `slack_read_channel`·`slack_read_thread`에는 실제 DM 채널 ID(`D…`)를 넣는다. 사용자 ID를 읽기 도구에 넣지 않는다. 기존 후보에 저장된 `lastChannelId`가 없으면 위 기존 DM 조회로 확인하며, 같은 회차의 같은 사용자에 대한 조회 결과는 재사용한다. 저장된 ID가 있어도 읽기 실패 시 다른 ID로 재시도하지 않고 첫 수집 실패 규칙에 따라 종료한다.
 
 Slack Web API를 직접 호출하는 스크립트나 curl 명령을 만들지 않는다. 봇 ✅를 **다는** 것만 예외이며 그것은 `bin/deploy-approval-react.sh` 헬퍼가 담당한다.
 
@@ -57,9 +60,9 @@ ROUTINE-CONFIG를 읽어 해석한다. 상태 루트 또는 입력 파일을 읽
 
 같은 안티패턴·반복 계약 위반·반복 누락을 의미 기준으로 묶고, 1회성·맥락 특수적인 지적은 제외한다. 고유 occurrence 3건 미만 군집은 후보로 승격하지 않는다. 후보마다 대표 예시 2~3개(`project/repository#PR: 요약`), 빈도, 가장 적합한 `lint|CI|criteria` 메커니즘 하나, false-positive 위험을 정리한다. 특정 lint 규칙·설정 스니펫을 만들거나 레포 설정을 읽지 않는다.
 
-`state/code-quality-exposure.json`을 읽는다. 없으면 `[]`로 취급한다. 후보는 내용상 같은 기존 항목과 병합해 id를 유지하고 `frequency`, `examples`, `lastSeenAt`을 갱신한다. 새 후보는 kebab-case 요약 id와 `exposureCount:0`, `status:"active"`로 만든다. `active`이면서 한 번 이상 노출된 후보는 `lastMessageTs`의 DM 스레드를 읽어 `lastExposedAt` 이후 ROUTINE-CONFIG의 사용자 답글이 있는지 확인한다. 답글이 있으면 `adopted`로 바꾸고 이번 발송에서 제외한다. 답글이 없고 `exposureCount`가 이미 3이면 `expired`로 바꾸고 이번 발송에서 제외하며 라이브 저장 시 배열에서 제거한다. 나머지와 새 후보는 발송 대상이다.
+`state/code-quality-exposure.json`을 읽는다. 없으면 `[]`로 취급한다. 후보는 내용상 같은 기존 항목과 병합해 id를 유지하고 `frequency`, `examples`, `lastSeenAt`을 갱신한다. 새 후보는 kebab-case 요약 id와 `exposureCount:0`, `status:"active"`로 만든다. `active`이면서 한 번 이상 노출된 후보는 저장된 `lastChannelId` 또는 위 절차로 확인한 DM 채널 ID와 `lastMessageTs`로 DM 스레드를 읽어 `lastExposedAt` 이후 ROUTINE-CONFIG의 사용자 답글이 있는지 확인한다. 같은 채널·메시지 TS의 스레드는 한 번 읽어 후보들이 공유하고, 다음 페이지가 있으면 끝까지 확인한다. 답글이 있으면 `adopted`로 바꾸고 이번 발송에서 제외한다. 답글이 없고 `exposureCount`가 이미 3이면 `expired`로 바꾸고 이번 발송에서 제외하며 라이브 저장 시 배열에서 제거한다. 나머지와 새 후보는 발송 대상이다.
 
-발송 대상이 있으면 한국어 DM을 작성한다. 제목은 `이번 주 팀 컨벤션 승격 후보`이며 후보별 문제 요약, 대표 예시, 빈도, 제안 메커니즘, false-positive 위험을 간결히 쓴다. 신규과 재노출 후보 및 재노출 횟수를 구분하고, 채택은 사용자 선택이며 자동 반영하지 않는다고 명시한다. 라이브에서는 lock check 뒤 `slack_send_message`로 ROUTINE-CONFIG의 사용자 Slack user ID를 channel로 사용해 DM을 보낸다. 응답 TS를 얻은 각 발송 후보만 `exposureCount`를 1 증가시키고 `lastExposedAt`, `lastMessageTs`를 갱신한다.
+발송 대상이 있으면 한국어 DM을 작성한다. 제목은 `이번 주 팀 컨벤션 승격 후보`이며 후보별 문제 요약, 대표 예시, 빈도, 제안 메커니즘, false-positive 위험을 간결히 쓴다. 신규과 재노출 후보 및 재노출 횟수를 구분하고, 채택은 사용자 선택이며 자동 반영하지 않는다고 명시한다. 라이브에서는 lock check 뒤 `slack_send_message`로 ROUTINE-CONFIG의 사용자 Slack user ID를 `channel_id`로 사용해 DM을 보낸다. 응답 TS를 얻은 각 발송 후보만 `exposureCount`를 1 증가시키고 `lastExposedAt`, `lastMessageTs`를 갱신한다. `lastChannelId`에는 발송 응답의 실제 DM 채널 ID를 저장한다. 응답에 채널 ID가 없으면 해당 사용자에 대해 확인한 DM 채널 ID를 사용하고, 아직 확인하지 못했으면 이 필드는 생략해 다음 회차에서 조회한다. 사용자 ID나 추측한 채널 ID를 저장하지 않는다.
 
 adopted·expired 판정만 있고 발송 대상이 없더라도 라이브에서는 그 상태 변경을 반영한다. 상태 배열을 바꿀 때는 `bash bin/guarded.sh code-convention-digest "$TOKEN" write state/code-quality-exposure.json <<'__BODY__'`에 이어 JSON 전체와 `__BODY__`를 넘기는 한 호출로 `state/code-quality-exposure.json`만 쓴다 — check와 원자 교체가 그 안에 있다. `code-quality-list.jsonl`은 어떤 경우에도 쓰지 않는다. dry-run에서는 DM 전문과 상태 변경 예정만 보고한다.
 
