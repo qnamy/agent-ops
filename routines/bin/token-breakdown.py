@@ -83,6 +83,8 @@ RULES = [
     ("워커대기 wait셀", lambda t, c, a: "cell_id" in a),
     # Devin의 `get_output`은 백그라운드로 띄운 `ask`·`sleep`의 결과를 읽는다.
     ("워커대기 폴링", lambda t, c, a: t == "get_output"),
+    ("시간 대기", lambda t, c, a: re.fullmatch(r'\s*\{\s*"duration_ms"\s*:\s*\d+\s*\}\s*', a)),
+    ("Orca 터미널", lambda t, c, a: re.search(r"\borca terminal (?:wait|close)\b", c)),
     ("round.py begin", lambda t, c, a: "round.py begin" in c),
     ("round.py finish", lambda t, c, a: "round.py finish" in c),
     ("guarded.sh 쓰기", lambda t, c, a: "guarded.sh" in c),
@@ -104,6 +106,8 @@ RULES = [
     ("전사 직접 스캔", lambda t, c, a: re.search(
         r"transcripts/|\.codex/sessions|\.claude/projects", c)),
     ("원장(handoff)", lambda t, c, a: "handoff/" in c),
+    ("체인 문서 읽기", lambda t, c, a: "_chain/" in c and re.search(
+        r"(?<![\w-])(?:cat|sed|head|tail)\b", c)),
     ("ROUTINE-CONFIG 읽기", lambda t, c, a: "ROUTINE-CONFIG" in c),
     ("회사 PR 절차 읽기", lambda t, c, a: "PR-ADO.md" in c),
     ("에이전트 작업 배정", lambda t, c, a: re.search(r'"task_name"\s*:', a)),
