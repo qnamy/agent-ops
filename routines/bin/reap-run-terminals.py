@@ -97,8 +97,25 @@ def append_ledger(sightings, folded):
     return len(appends)
 
 
-def close(handle):
-    return sh("orca", "terminal", "close", "--terminal", handle, "--tab").returncode == 0
+def close(handle, pty):
+    result = sh("orca", "terminal", "close", "--terminal", handle, "--tab", "--json")
+    if result.returncode == 0:
+        return result
+    try:
+        code = json.loads(result.stdout).get("error", {}).get("code")
+    except (json.JSONDecodeError, AttributeError):
+        return result
+    if code != "terminal_handle_stale":
+        return result
+
+    # 탭 연결을 잃은 PTY는 탭 닫기가 실패해도 개별 종료가 가능하다.
+    current = orca_json("terminal", "list")
+    terms = ((current or {}).get("result") or {}).get("terminals") or []
+    for terminal in terms:
+        if (terminal.get("ptyId") == pty and terminal.get("orphaned") is True
+                and terminal.get("handle")):
+            return sh("orca", "terminal", "close", "--terminal", terminal["handle"], "--json")
+    return result
 
 
 def main():
@@ -118,14 +135,21 @@ def main():
                       if t.get("orphaned") and t.get("ptyId") not in protected
                       and t.get("ptyId") not in ended_ptys]
 
-    closed, failed = [], []
+    handle_to_pty = {h: p for p, h in pty_to_handle.items()}
+    closed, failed, errors = [], [], {}
     for h in sorted({pty_to_handle[p] for p in ended_ptys & set(pty_to_handle)}
                     | set(orphan_handles)):
-        (closed if close(h) else failed).append(h)
+        result = close(h, handle_to_pty[h])
+        if result.returncode == 0:
+            closed.append(h)
+        else:
+            failed.append(h)
+            errors[h] = {"returncode": result.returncode,
+                         "stdout": result.stdout.strip(), "stderr": result.stderr.strip()}
 
     print(json.dumps({"recorded": recorded, "ended": len(ended_ptys),
                       "orphaned": len(orphan_handles),
-                      "closed": len(closed), "failed": failed}, ensure_ascii=False))
+                      "closed": len(closed), "failed": failed, "errors": errors}, ensure_ascii=False))
     return 0
 
 
