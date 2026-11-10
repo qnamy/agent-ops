@@ -71,7 +71,7 @@ def is_round_call(payload):
     return any(ROUND_CALL.search(c) for c in SHELL_INPUT.findall(arguments))
 
 # 분류는 위에서부터 처음 맞는 것으로 정한다. 순서가 곧 우선순위다.
-# 시그니처는 (도구이름, 명령, 인자원문) — codex 도구호출은 이름이 비어 온다.
+# 시그니처는 (도구이름, 명령, 인자원문).
 RULES = [
     # 빈 폴링은 `{"chars":""}`와 `chars: ""` 두 표기로 나온다. 하나만 보면
     # 2026-09-17에 466건 중 315건을 놓쳤다. Devin의 대응물은 `write_to_process`의
