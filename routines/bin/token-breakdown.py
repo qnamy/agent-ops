@@ -111,6 +111,8 @@ RULES = [
     ("ROUTINE-CONFIG 읽기", lambda t, c, a: "ROUTINE-CONFIG" in c),
     ("회사 PR 절차 읽기", lambda t, c, a: "PR-ADO.md" in c),
     ("에이전트 작업 배정", lambda t, c, a: re.search(r'"task_name"\s*:', a)),
+    ("에이전트 메시지", lambda t, c, a: t == "send_message"),
+    ("에이전트 대기", lambda t, c, a: t == "wait_agent"),
     ("prior-review.py", lambda t, c, a: "prior-review.py" in c),
     # `.*`에 re.S를 켠다 — `python3 - <<'EOF' … open('state/…')`처럼 heredoc
     # 본문 뒤쪽 줄에 state/가 오는 호출이 빠졌다(09-25 code-convention-digest).
@@ -272,7 +274,7 @@ def scan_codex(since, until, calls, tokens):
             if at is None or not (since <= at < until):
                 continue
             if kind in ("function_call", "custom_tool_call"):
-                pending = classify("", *command_of(payload))
+                pending = classify(payload.get("name") or "", *command_of(payload))
             elif kind == "token_count" and pending:
                 try:
                     last = payload["info"]["last_token_usage"]
