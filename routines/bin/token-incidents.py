@@ -11,11 +11,10 @@ usage: token-incidents.py [<시작> [<끝>]]
 - **실패 신호** — 회차 출력에 뜬 문자열을 센다. `pr-session.sh`의 종료 사유
   (`timeout`·`no-session`·`send-failed`·`boot-timeout`)와 셸 실패다. 신호마다
   그 신호가 처음 뜬 회차(시각·automation·전사 파일)를 같이 낸다.
-- **워커 거절과 한도** — Devin 워커가 세션 한도로 즉시 거절한 건수, codex 주간
-  한도와 크레딧 잔액·구간 소모.
+- **한도** — codex 주간 한도와 크레딧 잔액·구간 소모.
 
 2026-09-17에 이 셋이 동시에 터졌다. 회차 하나가 `bin/round.py`를 bash로 불러
-죽었고(`command not found`), Devin 워커가 2시간 동안 전부 거절했고, 그 거절을
+죽었고(`command not found`), 워커가 2시간 동안 전부 거절했고, 그 거절을
 `ask`가 20분씩 기다려 회차 입력의 절반을 썼다. 하나만 봐서는 원인이 안 보인다.
 """
 import collections
@@ -29,9 +28,8 @@ import sys
 CODEX = os.path.expanduser("~/.codex/sessions/*/*/*/*.jsonl")
 CODEX_ARCHIVED = os.path.expanduser("~/.codex/archived_sessions/*.jsonl")
 CLAUDE = os.path.expanduser("~/.claude/projects/-Users-<user>-work-orca-automations/*.jsonl")
-DEVIN = os.path.expanduser("~/.local/share/devin/cli/transcripts/*.json")
 ROOT = "~/work/orca-automations"
-# 회차를 여는 트리거 문장이다. 파일명이 automation 이름이다. Claude·Devin 회차는
+# 회차를 여는 트리거 문장이다. 파일명이 automation 이름이다. Claude 회차는
 # 이 첫 입력으로 잡는다 — codex의 `round.py begin` 실행 대조와 같은 역할이다.
 TRIGGER = re.compile(r"prompts/([a-z0-9-]+)\.md 를 읽고 그 지시를 지금 그대로 수행하라")
 # 회차는 시작 명령을 **실행한** 세션이다. 도구호출 인자 전체를 보면 안 된다 —
@@ -53,8 +51,6 @@ ROUND_CALL = re.compile(
     r"(?:(?:python3?|bash|sh)\s+)?bin/(?:round\.py begin|lock\.sh acquire)\s+([a-z-]+)",
     re.M,
 )
-# Devin 전사(ATIF)의 system 스텝에 뜨는 작업 디렉터리다.
-DEVIN_CWD = re.compile(r"^  (\S+) \(cwd\)\s*$", re.M)
 
 # `pr-session.sh`가 내는 종료 사유와, 셸이 내는 실패다. 앞의 넷은 그 스크립트가
 # `echo`로 한 줄에 내는 값이라 **줄 전체가 그 낱말일 때만** 센다 — 부분 일치로
@@ -68,15 +64,6 @@ FAILURES = [
     ("command not found", re.compile(r"command not found$", re.M)),
     ("lock 상실(exit 3)", re.compile(r"^guarded: lock lost", re.M)),
 ]
-LIMIT_REFUSAL = re.compile(r"hit your (session|usage) limit")
-# `ask`가 보내는 지시의 공통 표식이다. 본문 형태는 둘이고 서로 겹치는 문구가
-# 없다 — intake는 `<레포> 저장소 PR <번호>를 정적 검토하라`로 시작하고 resolve의
-# 해소 검증은 `# PR review comment resolution verification`으로 시작한다. 둘 다
-# `{{RESULT_PATH}}`를 하나씩 갖고 `ask`가 보내는 시점에 실제 결과 경로로 치환하므로
-# 그 경로가 양쪽에 반드시 실린다. 헤더 형태도 같이 본다.
-WORKER_OPENER = re.compile(
-    r"review-result\.|저장소 PR \d|# PR (리뷰|코드 리뷰|코드 판정)|# 배포 승인|# (?:스레드 )?해소 검증"
-)
 
 
 def moment(raw, default):
@@ -153,49 +140,11 @@ def claude_output_text(entry):
     return "\n".join(parts)
 
 
-# 전사·원장을 직접 여는 호출의 결과는 실패 신호·한도 거절 검색에서 뺀다 — 그
-# 출력은 다른 세션·문서에 있던 과거 문자열의 인용이라 이 회차의 실패가 아니다.
-# 2026-09-24 구간의 `command not found` 1건이 전부 token-digest 회차가 전사를
-# 스캔한 출력의 인용이었다. 결과와 호출은 `source_call_id`↔`tool_call_id`로 잇는다.
-QUOTE_SOURCE = re.compile(r"transcripts/|\.codex/sessions|\.claude/projects|handoff/|docs/")
 
 
-def devin_output_text(step):
-    """Devin의 도구 결과는 스텝의 `observation.results[].content`로 온다."""
-    results = (step.get("observation") or {}).get("results") or []
-    quoting = {
-        tc.get("tool_call_id")
-        for tc in (step.get("tool_calls") or [])
-        if isinstance(tc, dict)
-        and QUOTE_SOURCE.search(json.dumps(tc.get("arguments") or "", ensure_ascii=False))
-    }
-    return "\n".join(
-        str(r.get("content", ""))
-        for r in results
-        if isinstance(r, dict) and r.get("source_call_id") not in quoting
-    )
 
 
-def devin_text(message):
-    """Devin 스텝 본문. 텍스트+이미지 입력은 파트 리스트로 남는다."""
-    if isinstance(message, list):
-        return "\n".join(p.get("text", "") for p in message if isinstance(p, dict))
-    return message or ""
 
-
-def devin_opener_and_cwd(steps):
-    """첫 user 스텝의 본문과, system 스텝에 뜬 작업 디렉터리."""
-    opener = cwd = None
-    for step in steps:
-        if opener is None and step.get("source") == "user" and step.get("message"):
-            opener = devin_text(step["message"]).strip()
-        if cwd is None and step.get("source") == "system":
-            found = DEVIN_CWD.search(devin_text(step.get("message")))
-            if found:
-                cwd = found.group(1)
-        if opener is not None and cwd is not None:
-            break
-    return opener, cwd
 
 
 def round_automation(payload):
@@ -324,51 +273,6 @@ def rounds_claude(since, until):
     return out, failures, detail
 
 
-def rounds_devin(since, until):
-    """Devin 회차는 트리거 첫 입력으로 잡고, 실패는 observation 본문에서 센다."""
-    out = []
-    failures = collections.Counter()
-    detail = []
-    for path in sorted(matched(DEVIN, "devin")):
-        if os.path.getmtime(path) < since:
-            continue
-        try:
-            transcript = json.load(open(path))
-        except Exception:
-            continue
-        steps = transcript.get("steps") or []
-        opener, cwd = devin_opener_and_cwd(steps)
-        if cwd != ROOT:
-            continue
-        found = TRIGGER.search(opener or "")
-        if not found:
-            continue
-        started = None
-        turns = 0
-        tokens = 0
-        seen = collections.Counter()
-        seen_at = {}
-        for step in steps:
-            at = stamp_of(step)
-            if at is None or not (since <= at < until):
-                continue
-            metrics = step.get("metrics")
-            if metrics:
-                if started is None:
-                    started = at
-                turns += 1
-                tokens += metrics.get("prompt_tokens", 0)
-            text = devin_output_text(step)
-            for name, pattern in FAILURES:
-                if pattern.search(text):
-                    seen[name] += 1
-                    seen_at.setdefault(name, at)
-        failures.update(seen)
-        for name, count in seen.items():
-            detail.append((name, seen_at[name], found.group(1) + "(devin)", count, os.path.basename(path)))
-        if turns:
-            out.append((started, found.group(1) + "(devin)", turns, tokens))
-    return out, failures, detail
 
 
 def first_user_text(entry):
@@ -383,41 +287,6 @@ def first_user_text(entry):
     return content if content and not content.startswith("<") else None
 
 
-def refusals(since, until):
-    """한도 거절을 워커와 사람 세션으로 갈라 센다.
-
-    같은 프로젝트 디렉터리에 사람이 띄운 세션이 섞인다. 워커는 `pr-session.sh`가
-    보낸 리뷰 지시로 시작하므로 첫 사용자 입력 형태로 가른다 — `token-report.py`의
-    `WORKER_OPENER`와 같은 기준이다. 거절 문구는 스텝 본문·도구 결과 어디에도
-    남을 수 있어 스텝 전체 문자열에서 찾는다.
-    """
-    counts = {"워커": 0, "사람": 0}
-    sessions = {"워커": set(), "사람": set()}
-    for path in matched(DEVIN, "devin"):
-        if os.path.getmtime(path) < since:
-            continue
-        try:
-            transcript = json.load(open(path))
-        except Exception:
-            continue
-        steps = transcript.get("steps") or []
-        opener, cwd = devin_opener_and_cwd(steps)
-        if cwd != ROOT:
-            continue
-        hits = 0
-        for step in steps:
-            at = stamp_of(step)
-            if at is None or not (since <= at < until):
-                continue
-            text = devin_text(step.get("message")) + devin_output_text(step)
-            if LIMIT_REFUSAL.search(text):
-                hits += 1
-        if not hits:
-            continue
-        role = "워커" if opener and WORKER_OPENER.search(opener) else "사람"
-        counts[role] += hits
-        sessions[role].add(os.path.basename(path)[:-5])
-    return counts, sessions
 
 
 def limits(since, until):
@@ -450,7 +319,7 @@ def main(argv):
     until = moment(argv[2] if len(argv) > 2 else None, 2.0e10)
 
     listed, failures, detail = rounds_codex(since, until)
-    for provider_rounds in (rounds_claude, rounds_devin):
+    for provider_rounds in (rounds_claude,):
         more, more_failures, more_detail = provider_rounds(since, until)
         listed += more
         failures.update(more_failures)
@@ -476,12 +345,6 @@ def main(argv):
             print(f"  {name:24}{count:>5}  — {where}")
     else:
         print("  없음")
-
-    counts, who = refusals(since, until)
-    print("\n한도 거절")
-    for role in ("워커", "사람"):
-        tail = f"  세션 {', '.join(sorted(who[role]))}" if who[role] else ""
-        print(f"  {role}{counts[role]:>5}건{tail}")
 
     seen = limits(since, until)
     print("\n한도·크레딧")

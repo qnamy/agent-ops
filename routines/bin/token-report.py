@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # sanitized template — 실제 값은 로컬 ROUTINE-CONFIG에서 주입된다.
-"""루틴 세션의 토큰 사용량을 센다. codex·Claude·Devin 셋을 본다.
+"""루틴 세션의 토큰 사용량을 센다. codex·Claude 둘을 본다.
 
 usage: token-report.py [<시작> [<끝>]]
        시작·끝은 epoch 또는 'YYYY-MM-DD HH:MM'. 생략하면 전체·현재.
 
 회차·워커·사람 셋으로 가른다. 회차 식별은 provider마다 다르다 — codex는
-`round.py begin`(또는 옛 `lock.sh acquire`)을 **실행한** 세션이고, Claude·Devin은
+`round.py begin`(또는 옛 `lock.sh acquire`)을 **실행한** 세션이고, Claude는
 첫 사용자 입력이 `<레포>/prompts/<automation>.md 를 읽고 그 지시를 지금 그대로
 수행하라.` 형태인 세션이다(orca automation이 이 문장 하나로 세션을 연다).
 워커는 ADO·Slack·state 쓰기가 금지돼 락을 쓸 일이 없고, `pr-session.sh ask`가
@@ -15,14 +15,12 @@ usage: token-report.py [<시작> [<끝>]]
 **구간은 어느 provider든 턴 단위로 가른다.** 세션 시작 시각이나 파일 mtime으로
 가르면 세션 재사용이 그대로 오차가 된다 — 2026-09-17 08:43에 15시간짜리 세션
 하나가 통째로 하루치로 잡혔다. codex는 `last_token_usage`(턴별 증분)를,
-Claude는 턴마다 남는 `usage`를, Devin은 스텝 `metrics`를 구간 안에서만 합산한다.
+Claude는 턴마다 남는 `usage`를 구간 안에서만 합산한다.
 `세션` 열은 구간 안에 턴이 하나 이상 있는 세션 수이고, 구간을 걸친 세션은
 구간 안 턴만 실린다.
 
 **어느 쪽도 루틴 전용이 아니다.** 같은 디렉터리에 사람이 띄운 관측·작업 세션이
-셋 다 섞인다. Devin 전사는 레포 공통(`~/.local/share/devin/cli/transcripts/`)이라
-cwd를 system 스텝의 `Current workspace directories:`에서 꺼내 정확히 대조한다 —
-다른 레포·다른 워크트리 세션은 사람 칸에도 넣지 않는다. codex 쪽에는 워커
+둘 다 섞인다. codex 쪽에는 워커
 갈래가 없다 — `ensure`가 워커를 codex로 띄운 적이 없다.
 
 캐시 입력은 정가의 1/10로 과금된다는 가정을 쓰지 않는다. 요금표를 확인하지
@@ -38,7 +36,6 @@ import sys
 CODEX = os.path.expanduser("~/.codex/sessions/*/*/*/*.jsonl")
 CODEX_ARCHIVED = os.path.expanduser("~/.codex/archived_sessions/*.jsonl")
 CLAUDE = os.path.expanduser("~/.claude/projects/-Users-<user>-work-orca-automations/*.jsonl")
-DEVIN = os.path.expanduser("~/.local/share/devin/cli/transcripts/*.json")
 # cwd는 정확히 대조한다. 부분 일치로 고르면 같은 레포의 다른 워크트리 세션이
 # 섞인다 — `git worktree list`에 `~/orca/workspaces/orca-automations/window-start`가
 # 있고 그 경로에도 이 문자열이 들어 있다. 세 도구가 같은 기준을 쓴다.
@@ -74,8 +71,6 @@ ROUND_CALL = re.compile(
     r"(?:(?:python3?|bash|sh)\s+)?bin/(?:round\.py begin|lock\.sh acquire)\s+([a-z-]+)",
     re.M,
 )
-# Devin 전사(ATIF)의 system 스텝에 뜨는 작업 디렉터리다.
-DEVIN_CWD = re.compile(r"^  (\S+) \(cwd\)\s*$", re.M)
 
 
 def is_round_call(payload):
@@ -237,62 +232,10 @@ def scan_claude(since, until, buckets):
         add(buckets[role_of(opener)], turns, fresh + cache, cache, fresh, output)
 
 
-def devin_text(message):
-    """Devin 스텝 본문. 텍스트+이미지 입력은 파트 리스트로 남는다."""
-    if isinstance(message, list):
-        return "\n".join(p.get("text", "") for p in message if isinstance(p, dict))
-    return message or ""
 
 
-def devin_opener_and_cwd(steps):
-    """첫 user 스텝의 본문과, system 스텝에 뜬 작업 디렉터리."""
-    opener = cwd = None
-    for step in steps:
-        if opener is None and step.get("source") == "user" and step.get("message"):
-            opener = devin_text(step["message"]).strip()
-        if cwd is None and step.get("source") == "system":
-            found = DEVIN_CWD.search(devin_text(step.get("message")))
-            if found:
-                cwd = found.group(1)
-        if opener is not None and cwd is not None:
-            break
-    return opener, cwd
 
 
-def scan_devin(since, until, buckets):
-    """Devin은 스텝 `metrics`에 턴별 사용을 남긴다(ATIF). 합은 `final_metrics`와
-    같다 — 표본으로 확인했다.
-
-    `prompt_tokens`는 `cached_tokens`를 이미 포함한다 — 캐시를 빼면 정가다.
-    전사는 레포 공통이므로 cwd를 system 스텝에서 꺼내 정확히 대조한다.
-    """
-    for path in matched(DEVIN, "devin"):
-        if os.path.getmtime(path) < since:
-            continue
-        try:
-            transcript = json.load(open(path))
-        except Exception:
-            continue
-        steps = transcript.get("steps") or []
-        opener, cwd = devin_opener_and_cwd(steps)
-        if cwd != ROOT:
-            continue
-        turns = fresh = cache = output = 0
-        for step in steps:
-            metrics = step.get("metrics")
-            if not metrics:
-                continue
-            at = stamp_of(step)
-            if at is None or not (since <= at < until):
-                continue
-            turns += 1
-            prompt = metrics.get("prompt_tokens", 0)
-            cache += metrics.get("cached_tokens", 0)
-            fresh += prompt - metrics.get("cached_tokens", 0)
-            output += metrics.get("completion_tokens", 0)
-        if not turns:
-            continue
-        add(buckets[role_of(opener)], turns, fresh + cache, cache, fresh, output)
 
 
 def render(label, buckets):
@@ -312,10 +255,8 @@ def main(argv):
     until = moment(argv[2] if len(argv) > 2 else None, 2.0e10)
     codex = {"orchestrator": blank(), "human": blank()}
     claude = {"orchestrator": blank(), "worker": blank(), "human": blank()}
-    devin = {"orchestrator": blank(), "worker": blank(), "human": blank()}
     scan_codex(since, until, codex["orchestrator"], codex["human"])
     scan_claude(since, until, claude)
-    scan_devin(since, until, devin)
     start = datetime.datetime.fromtimestamp(since).strftime("%m-%d %H:%M") if since else "전체"
     end = datetime.datetime.fromtimestamp(until).strftime("%m-%d %H:%M") if until < 2.0e10 else "현재"
     render(
@@ -323,12 +264,9 @@ def main(argv):
         [
             ("오케 codex", codex["orchestrator"]),
             ("오케 claude", claude["orchestrator"]),
-            ("오케 devin", devin["orchestrator"]),
             ("워커 claude", claude["worker"]),
-            ("워커 devin", devin["worker"]),
             ("사람 codex", codex["human"]),
             ("사람 claude", claude["human"]),
-            ("사람 devin", devin["human"]),
         ],
     )
     return 0

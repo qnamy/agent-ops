@@ -2,7 +2,7 @@
 # sanitized template — 실제 값은 로컬 ROUTINE-CONFIG에서 주입된다.
 """reap-run-terminals.py — 종료된 automation run의 터미널을 회수한다.
 
-run이 끝나도 그 devin 세션 터미널은 프롬프트 대기 상태로 살아 남는다 — Orca가
+run이 끝나도 그 에이전트 세션 터미널은 프롬프트 대기 상태로 살아 남는다 — Orca가
 회수하지 않고 dispatch_failed조차 터미널을 남긴다(2026-09-18 관측: 완료된 run의
 pty가 한 시간 뒤에도 live, 회차당 하나씩 무한 누적, 40분에 19→26개).
 

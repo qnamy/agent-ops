@@ -13,14 +13,10 @@ usage: token-breakdown.py [<시작> [<끝>]]
 `token_count`의 `last_token_usage`(턴별 증분)를 직전 도구호출에 붙이고,
 `input_tokens`는 `cached_input_tokens`를 이미 포함한다
 (`input_tokens + output_tokens == total_tokens`로 확인) — 둘을 더하면 2배가 된다.
-Devin은 스텝 `metrics.prompt_tokens`를 그 스텝의 첫 `tool_calls`에 붙인다 —
-한 스텝에 호출이 둘 이상인 경우는 전체의 0.2%라 나누지 않는다.
 
 세션 선별에서 **cwd는 정확히 대조한다.** 파일 본문에 경로가 있는지로 고르면
-같은 레포를 작업하는 다른 워크트리 세션이 섞인다. codex는 엔트리의 `cwd`를,
-Devin은 system 스텝의 `Current workspace directories:`를 본다. 회차 식별도
-다르다 — codex는 `round.py begin` 실행으로, Devin은 트리거 첫 입력으로 잡는다
-(`token-report.py`의 `TRIGGER`와 같은 정규식).
+같은 레포를 작업하는 다른 워크트리 세션이 섞인다. codex 엔트리의 `cwd`를 보고,
+회차는 `round.py begin` 실행으로 잡는다.
 
 합계는 **도구호출에 귀속된 입력만**이다. 도구호출 없는 턴은 어느 유형에도 붙지
 않아 빠지므로, 이 출력의 `입력`은 `token-report.py`의 오케스트레이터 입력보다
@@ -36,7 +32,6 @@ import sys
 
 CODEX = os.path.expanduser("~/.codex/sessions/*/*/*/*.jsonl")
 CODEX_ARCHIVED = os.path.expanduser("~/.codex/archived_sessions/*.jsonl")
-DEVIN = os.path.expanduser("~/.local/share/devin/cli/transcripts/*.json")
 ROOT = "~/work/orca-automations"
 # 회차는 시작 명령을 **실행한** 세션이다. 도구호출 인자 전체를 보면 안 된다 —
 # 파일 쓰기도 같은 도구의 인자로 오므로, 그 명령줄이 본문에 든 패치를 적용한
@@ -57,10 +52,6 @@ ROUND_CALL = re.compile(
     r"(?:(?:python3?|bash|sh)\s+)?bin/(?:round\.py begin|lock\.sh acquire)\s+([a-z-]+)",
     re.M,
 )
-# Devin 회차를 여는 트리거 문장이다 — `token-report.py`와 같은 정규식이다.
-TRIGGER = re.compile(r"prompts/([a-z0-9-]+)\.md 를 읽고 그 지시를 지금 그대로 수행하라")
-# Devin 전사(ATIF)의 system 스텝에 뜨는 작업 디렉터리다.
-DEVIN_CWD = re.compile(r"^  (\S+) \(cwd\)\s*$", re.M)
 
 
 def is_round_call(payload):
@@ -74,33 +65,22 @@ def is_round_call(payload):
 # 시그니처는 (도구이름, 명령, 인자원문).
 RULES = [
     # 빈 폴링은 `{"chars":""}`와 `chars: ""` 두 표기로 나온다. 하나만 보면
-    # 2026-09-17에 466건 중 315건을 놓쳤다. Devin의 대응물은 `write_to_process`의
-    # 빈 `text_input`·`bytes_input`이다.
-    ("워커대기 빈폴링", lambda t, c, a: (
-        ("write_stdin" in a and re.search(r'"?chars"?:\s*""', a))
-        or (t == "write_to_process" and re.search(r'"(?:text_input|bytes_input)":\s*""', a))
-    )),
+    # 2026-09-17에 466건 중 315건을 놓쳤다.
+    ("워커대기 빈폴링", lambda t, c, a: "write_stdin" in a and re.search(r'"?chars"?:\s*""', a)),
     ("워커대기 wait셀", lambda t, c, a: "cell_id" in a),
-    # Devin의 `get_output`은 백그라운드로 띄운 `ask`·`sleep`의 결과를 읽는다.
-    ("워커대기 폴링", lambda t, c, a: t == "get_output"),
     ("시간 대기", lambda t, c, a: re.fullmatch(r'\s*\{\s*"duration_ms"\s*:\s*\d+\s*\}\s*', a)),
     ("Orca 터미널", lambda t, c, a: re.search(r"\borca terminal (?:wait|close)\b", c)),
     ("round.py begin", lambda t, c, a: "round.py begin" in c),
     ("round.py finish", lambda t, c, a: "round.py finish" in c),
     ("guarded.sh 쓰기", lambda t, c, a: "guarded.sh" in c),
     ("lock check 단독", lambda t, c, a: "lock.sh check" in c),
-    ("파일도구 쓰기", lambda t, c, a: (
-        "Begin Patch" in a or "apply_patch" in a or t in ("edit", "write", "notebook_edit")
-    )),
+    ("파일도구 쓰기", lambda t, c, a: "Begin Patch" in a or "apply_patch" in a),
     ("pr-session ask", lambda t, c, a: "pr-session.sh ask" in c),
     ("pr-session 기타", lambda t, c, a: "pr-session.sh" in c),
     ("자기지시 적재", lambda t, c, a: "memories" in c or "SKILL.md" in c),
-    # codex는 `cat prompts/…`로, Devin은 `read` 도구로 같은 파일을 다시 읽는다.
-    ("프롬프트 재읽기", lambda t, c, a: "prompts/" in c and (
-        t in ("read", "grep")
-        or re.search(r"(?<![\w-])(?:sed|awk|cat|head|tail|grep|ls|wc|open)\b", c)
-    )),
-    ("잘림출력 읽기", lambda t, c, a: "devin-overflows" in c),
+    # codex는 `cat prompts/…`로 같은 파일을 다시 읽는다.
+    ("프롬프트 재읽기", lambda t, c, a: "prompts/" in c and re.search(
+        r"(?<![\w-])(?:sed|awk|cat|head|tail|grep|ls|wc|open)\b", c)),
     # 회차가 사고 조사로 다른 세션의 전사를 직접 여는 호출과, digest 회차가
     # 원장을 읽고 쓰는 호출이다 — 둘 다 규칙 없이 `기타`로 빠졌다(09-24·09-25).
     ("전사 직접 스캔", lambda t, c, a: re.search(
@@ -116,22 +96,16 @@ RULES = [
     ("prior-review.py", lambda t, c, a: "prior-review.py" in c),
     # `.*`에 re.S를 켠다 — `python3 - <<'EOF' … open('state/…')`처럼 heredoc
     # 본문 뒤쪽 줄에 state/가 오는 호출이 빠졌다(09-25 code-convention-digest).
-    ("state 읽기", lambda t, c, a: (
-        re.search(r"(?<![\w-])(?:sed|cat|head|tail|grep|awk|ls|wc|python3?|test|find|rg)\b.*state/", c, re.S)
-        or (t in ("read", "grep", "find_file_by_name") and "state/" in c)
-    )),
-    ("slack", lambda t, c, a: "slack_" in a or (t == "mcp_list_tools" and "slack" in a)),
+    ("state 읽기", lambda t, c, a: re.search(
+        r"(?<![\w-])(?:sed|cat|head|tail|grep|awk|ls|wc|python3?|test|find|rg)\b.*state/", c, re.S)),
+    ("slack", lambda t, c, a: "slack_" in a),
     ("jira(atlassian)", lambda t, c, a: "atlassian" in a),
     ("ado(az) 읽기", lambda t, c, a: "bin/az" in c),
     ("lock 기타", lambda t, c, a: "lock.sh" in c),
     # 범용 규칙은 마지막에 둔다 — `git 조회`는 인자 어디든 `git` 낱말이 있으면
     # 걸리므로(grep 인자의 "diff --git" 포함), 그보다 구체적인 유형을 앞에 둔다.
-    ("스킬 적재", lambda t, c, a: t == "skill"),
-    ("검색", lambda t, c, a: t in ("grep", "find_file_by_name")),
-    ("루틴코드 읽기", lambda t, c, a: (
-        (t == "read" and "/bin/" in c)
-        or re.search(r"(?<![\w-])(?:cat|sed|awk|head|tail|grep|rg|ls|wc)\b.*\bbin(?:/|(?=\s|$))", c)
-    )),
+    ("루틴코드 읽기", lambda t, c, a: re.search(
+        r"(?<![\w-])(?:cat|sed|awk|head|tail|grep|rg|ls|wc)\b.*\bbin(?:/|(?=\s|$))", c)),
     ("컨텍스트 가공", lambda t, c, a: re.search(r"\b(?:load|store)\(", c)),
     ("관측도구 실행", lambda t, c, a: re.search(r"\bbin/token-", c)),
     ("git 조회", lambda t, c, a: re.search(r"\bgit\b", c)),
@@ -163,17 +137,6 @@ def command_of(payload):
     return (found.group(1) if found else arguments), arguments
 
 
-def devin_call_of(tool_call):
-    """Devin 도구호출을 (도구이름, 명령, 인자원문)으로 펼친다."""
-    tool = tool_call.get("function_name") or ""
-    args = tool_call.get("arguments")
-    arguments = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
-    if not isinstance(args, dict):
-        return tool, arguments, arguments
-    for key in ("command", "file_path", "text_input", "bytes_input"):
-        if isinstance(args.get(key), str):
-            return tool, args[key], arguments
-    return tool, arguments, arguments
 
 
 def session_cwd(path):
@@ -189,13 +152,6 @@ def session_cwd(path):
     return None
 
 
-def stamp_of(entry):
-    try:
-        return datetime.datetime.fromisoformat(
-            entry["timestamp"].replace("Z", "+00:00")
-        ).timestamp()
-    except Exception:
-        return None
 
 
 def matched(pattern, label):
@@ -215,26 +171,8 @@ def codex_paths():
     return list(paths.values())
 
 
-def devin_text(message):
-    """Devin 스텝 본문. 텍스트+이미지 입력은 파트 리스트로 남는다."""
-    if isinstance(message, list):
-        return "\n".join(p.get("text", "") for p in message if isinstance(p, dict))
-    return message or ""
 
 
-def devin_opener_and_cwd(steps):
-    """첫 user 스텝의 본문과, system 스텝에 뜬 작업 디렉터리."""
-    opener = cwd = None
-    for step in steps:
-        if opener is None and step.get("source") == "user" and step.get("message"):
-            opener = devin_text(step["message"]).strip()
-        if cwd is None and step.get("source") == "system":
-            found = DEVIN_CWD.search(devin_text(step.get("message")))
-            if found:
-                cwd = found.group(1)
-        if opener is not None and cwd is not None:
-            break
-    return opener, cwd
 
 
 def scan_codex(since, until, calls, tokens):
@@ -293,36 +231,6 @@ def scan_codex(since, until, calls, tokens):
     return sessions
 
 
-def scan_devin(since, until, calls, tokens):
-    sessions = 0
-    for path in sorted(matched(DEVIN, "devin")):
-        if os.path.getmtime(path) < since:
-            continue
-        try:
-            transcript = json.load(open(path))
-        except Exception:
-            continue
-        steps = transcript.get("steps") or []
-        opener, cwd = devin_opener_and_cwd(steps)
-        if cwd != ROOT or not TRIGGER.search(opener or ""):
-            continue
-        counted = False
-        for step in steps:
-            metrics = step.get("metrics")
-            tool_calls = step.get("tool_calls") or []
-            if not metrics or not tool_calls:
-                continue
-            at = stamp_of(step)
-            if at is None or not (since <= at < until):
-                continue
-            for tool_call in tool_calls:
-                calls[classify(*devin_call_of(tool_call))] += 1
-            # 입력은 턴 단위 하나다 — 첫 호출의 유형에만 붙여 두 번 세지 않는다.
-            tokens[classify(*devin_call_of(tool_calls[0]))] += metrics.get("prompt_tokens", 0)
-            counted = True
-        if counted:
-            sessions += 1
-    return sessions
 
 
 def main(argv):
@@ -331,7 +239,6 @@ def main(argv):
     calls = collections.Counter()
     tokens = collections.Counter()
     sessions = scan_codex(since, until, calls, tokens)
-    sessions += scan_devin(since, until, calls, tokens)
     if not sessions:
         print("구간 안에 회차 세션이 없다.")
         return 0
