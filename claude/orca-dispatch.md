@@ -13,15 +13,17 @@ Turn a unit list into running sessions with the intended model and effort, and m
 
   ```
   orca worktree create --repo name:<repo> --name <unit> --base-branch main --no-parent --json
-  orca terminal create --worktree name:<unit> --command 'claude --dangerously-skip-permissions --model <alias> --effort <low|medium|high|xhigh|max> "<instruction>"' --json
+  orca terminal create --worktree name:<unit> --focus --command 'claude --dangerously-skip-permissions --model <alias> --effort <low|medium|high|xhigh|max> "<instruction>"' --json
   ```
 
   For Codex, use the equivalent explicit command:
 
   ```
   orca worktree create --repo name:<repo> --name <unit> --base-branch main --no-parent --json
-  orca terminal create --worktree name:<unit> --command 'codex exec --dangerously-bypass-approvals-and-sandbox -m <model> -c model_reasoning_effort="<level>" "<instruction>"' --json
+  orca terminal create --worktree name:<unit> --focus --command 'codex exec --dangerously-bypass-approvals-and-sandbox -m <model> -c model_reasoning_effort="<level>" "<instruction>"' --json
   ```
+
+  **Every `orca terminal create` carries `--focus`** — unit, coordinator, reviewer, and verifier sessions alike. Without it the CLI can leave the session as a background PTY with no renderer tab: `orca terminal list` reports it `orphaned: true` (a synthetic `tabId: pty:…`) even while it is working. `~/Tradlinx/orca-automations/bin/reap-run-terminals.py` closes every `orphaned` terminal that has no automation run record, in any worktree, each time an automation round finishes. Measured 2026-11-23: two chain sessions were closed this way at 17:12:10 and 17:21:42 (daemon.log `session-killed … cause: operator_close`, one second after the reaper's ledger writes); the same command with `--focus` came back `orphaned: false`. After creating, check `orphaned` is false; a closed Claude session resumes with `claude --resume <session-id>`.
 
   **Every session orca opens runs in bypass mode** — the unit, reviewer, and verifier sessions alike, headless or interactive: Claude with `--dangerously-skip-permissions`, Codex with `--dangerously-bypass-approvals-and-sandbox` (this Codex build has no `--yolo` alias). An unanswered approval prompt stalls the session, and the coordinator cannot answer it on the session's behalf. What this gives up: no permission check and, for Codex, no sandbox, so a session can write outside its worktree and run any command; the worktree boundary and every "write only X" rule below rest on the instruction text alone. Drop the flag only for a session the user asked to keep supervised.
 
@@ -42,7 +44,7 @@ Turn a unit list into running sessions with the intended model and effort, and m
 - **Fast-forward the main checkout after every merge**: `git -C <main checkout> merge --ff-only origin/main`. Skipping this leaves the local `main` behind `origin/main`, so later `--base-branch main` worktrees fork from a stale tree, and any file exposed through a symlink from the main checkout keeps serving the old content. `--ff-only` cannot lose commits.
 - **Give every unit sole ownership of the files it edits.** Two units editing one file is a merge conflict you designed in; when a file must change for several reasons, name one owner and order the rest behind it.
 - **Check the repo's setup script before the first dispatch** (`orca repo show --repo name:<repo> --json`). A `setup` script that does not fit the repo fails on every worktree create. Pass `--setup skip` to work around it; the fix itself is in the Orca app's repo settings — the CLI has no command for `hookSettings.scripts`.
-- **Re-enter an existing unit in place.** For a handoff or resume, do not create another worktree. Run `orca terminal create --worktree name:<unit> --command '<replacement command>' --json` against the same unit worktree.
+- **Re-enter an existing unit in place.** For a handoff or resume, do not create another worktree. Run `orca terminal create --worktree name:<unit> --focus --command '<replacement command>' --json` against the same unit worktree.
 - **Create the workspace before a harnie chain starts.** Before the first chain stage of an actual code change, create the target worktree and Orca workspace; `_chain/` lives there, one chain per worktree.
 
 ## Chain units from a design
